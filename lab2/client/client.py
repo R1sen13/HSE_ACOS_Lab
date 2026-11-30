@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import logging
-import uuid
 import time
+import uuid
 from enum import Enum, auto
 from typing import Callable
 
@@ -49,14 +49,17 @@ class PingPongClient:
         self._sleep = sleep
         self._clock = clock
 
-        self.client_id = str(uuid.uuid4())
-        self.request_id = 1
+        self.request_id = self._new_request_id()
         self.completed = 0
         self._retries = 0
         self._last_error: ClientError | None = None
 
+    @staticmethod
+    def _new_request_id() -> str:
+        return str(uuid.uuid4())
+
     def run(self, count: int | None = None) -> bool:
-        log.info("client started (client_id=%s)", self.client_id)
+        log.info("client started")
         state = ClientState.CREATE_REQUEST
         while True:
             try:
@@ -88,11 +91,8 @@ class PingPongClient:
                 )
             self._sleep(self._poll)
 
-        request = protocol.make_request(self.request_id)
-        request["client_id"] = self.client_id
-        self._write(request)
-        log.info("-> ping (client_id=%s, request_id=%d)",
-                 self.client_id, self.request_id)
+        self._write(protocol.make_request(self.request_id))
+        log.info("-> ping (request_id=%s)", self.request_id)
         return ClientState.WAIT_RESPONSE
 
     def _wait_response(self) -> ClientState:
@@ -128,11 +128,10 @@ class PingPongClient:
             raise ClientError(f"unexpected message {msg['message']!r}, expected 'pong'")
 
         self._write(protocol.make_empty())
-        log.info("<- pong (client_id=%s, request_id=%d)",
-                 self.client_id, self.request_id)
+        log.info("<- pong (request_id=%s)", self.request_id)
 
         self.completed += 1
-        self.request_id += 1
+        self.request_id = self._new_request_id()
         self._retries = 0
         if self._delay:
             self._sleep(self._delay)
@@ -157,7 +156,7 @@ class PingPongClient:
         except ClientError as exc:
             log.error("cannot recover: %s", exc)
             return ClientState.DONE
-        log.warning("retry %d/%d for request_id=%d",
+        log.warning("retry %d/%d for request_id=%s",
                     self._retries, self._max_retries, self.request_id)
         return ClientState.CREATE_REQUEST
 
