@@ -1,12 +1,10 @@
-
 import logging
 import time
 from enum import Enum, auto
-from typing import Callable, cast
+from typing import Callable
 
 from shared import config, protocol
 from shared.file_manager import FileManager
-
 
 log = logging.getLogger(__name__)
 
@@ -93,15 +91,13 @@ class PingPongServer:
         try:
             message = self._manager.read_message()
         except (OSError, ValueError, TypeError, KeyError) as exc:
-            log.error("Failed to read shared message: %s", exc)
+            log.exception("Failed to read shared message")
             self._last_error = exc
             self._request = None
             return ServerState.HANDLE_ERROR
 
         if not isinstance(message, dict):
-            self._last_error = ServerError(
-                "Shared file must contain a JSON object"
-            )
+            self._last_error = ServerError("Shared file must contain a JSON object")
             self._request = None
             return ServerState.HANDLE_ERROR
 
@@ -122,6 +118,7 @@ class PingPongServer:
             return ServerState.WAIT_REQUEST
 
         if message_state == protocol.STATE_REQUEST:
+            self._last_error = None
             return ServerState.PROCESS_REQUEST
 
         self._sleep(self._poll_interval)
@@ -129,32 +126,47 @@ class PingPongServer:
 
     def _process_request(self) -> ServerState:
         if self._request is None:
-            self._last_error = ServerError(
-                "No request available to process"
-            )
+            self._last_error = ServerError("No request available to process")
+            return ServerState.HANDLE_ERROR
+
+        request_id = self._request.get("request_id")
+
+        if not isinstance(request_id, str):
+            self._last_error = ServerError("Request ID must be a string")
             return ServerState.HANDLE_ERROR
 
         log.info(
-            "Received Ping. request_id=%s",
-            self._request["request_id"],
+            "Received PING. request_id=%s",
+            request_id,
         )
 
         return ServerState.SEND_RESPONSE
 
     def _send_response(self) -> ServerState:
         if self._request is None:
-            self._last_error = ServerError(
-                "No request available to answer"
-            )
+            self._last_error = ServerError("No request available to answer")
             return ServerState.HANDLE_ERROR
 
-        request_id = cast(int, self._request["request_id"])
+        request_id = self._request.get("request_id")
+
+        if not isinstance(request_id, str):
+            self._last_error = ServerError("Request ID must be a string")
+            return ServerState.HANDLE_ERROR
+
         response = protocol.make_response(request_id)
 
-        self._manager.write_message(response)
+        try:
+            self._manager.write_message(response)
+        except (OSError, ValueError, TypeError) as exc:
+            log.exception(
+                "Failed to send response. request_id=%s",
+                request_id,
+            )
+            self._last_error = exc
+            return ServerState.HANDLE_ERROR
 
         log.info(
-            "Sent Pong. request_id=%s",
+            "Sent PONG. request_id=%s",
             request_id,
         )
 
@@ -166,20 +178,25 @@ class PingPongServer:
 
     def _handle_error(self) -> ServerState:
         if self._request is None:
-            log.error(
-                "Cannot send ERROR response. "
-                "No valid request context. Stopping server."
-            )
+            log.error("Cannot send ERROR response: no valid request context")
             self._running = False
             return ServerState.WAIT_REQUEST
 
         error = self._last_error or ServerError("Invalid request")
         error_message = protocol.make_error(str(error))
 
-        self._manager.write_message(error_message)
+        try:
+            self._manager.write_message(error_message)
+        except (OSError, ValueError, TypeError):
+            log.exception("Failed to send ERROR response")
+            self._running = False
+            return ServerState.WAIT_REQUEST
+
+        request_id = self._request.get("request_id")
 
         log.warning(
-            "Sent ERROR response to client: %s",
+            "Sent ERROR response. request_id=%s error=%s",
+            request_id,
             error,
         )
 
