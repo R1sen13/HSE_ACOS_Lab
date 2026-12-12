@@ -154,6 +154,7 @@ lab2/
 ├── data/
 │   └── shared_file.json # общий файл обмена (начальное состояние EMPTY)
 └── tests/
+    ├── conftest.py          # общие фикстуры и хелперы pytest
     ├── test_protocol.py     # модульные тесты протокола
     └── test_integration.py  # интеграционные тесты клиента и сервера
 ```
