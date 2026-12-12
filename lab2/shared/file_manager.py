@@ -13,7 +13,7 @@ class FileManager:
     def open(self) -> int:
         if self._fd is not None:
             raise ValueError("File is already open")
-        self._fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+        self._fd = os.open(self.path, os.O_RDWR)
         return self._fd
 
     def _get_fd(self) -> int:
