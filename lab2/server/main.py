@@ -1,9 +1,23 @@
+import fcntl
 import logging
+import os
 import sys
 
 from server.server import PingPongServer
 from shared import config
 from shared.file_manager import FileManager
+
+SERVER_LOCK_OFFSET = 1 << 30
+
+
+def acquire_server_lock(fd: int) -> None:
+    fcntl.lockf(
+        fd,
+        fcntl.LOCK_EX | fcntl.LOCK_NB,
+        1,
+        SERVER_LOCK_OFFSET,
+        os.SEEK_SET,
+    )
 
 
 def main() -> int:
@@ -19,17 +33,23 @@ def main() -> int:
     exit_code = 0
 
     try:
-        manager.open()
+        fd = manager.open()
         is_open = True
 
-        log.info("Shared file opened")
+        try:
+            acquire_server_lock(fd)
+        except BlockingIOError:
+            log.error("Server is already running")
+            exit_code = 1
+        else:
+            log.info("Shared file opened")
 
-        server = PingPongServer(
-            manager,
-            poll_interval=config.POLL_INTERVAL,
-        )
+            server = PingPongServer(
+                manager,
+                poll_interval=config.POLL_INTERVAL,
+            )
 
-        server.run()
+            server.run()
 
     except KeyboardInterrupt:
         log.info("Server interrupted by user")
